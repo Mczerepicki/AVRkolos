@@ -1,33 +1,32 @@
- ;### MACROS & defs (.equ)###
-
 ; Macro LOAD_CONST loads given registers with immediate value, example: LOAD_CONST  R16,R17 1234 
 .MACRO LOAD_CONST  
-ldi @0 , low(@2)
-ldi @1 , high(@2)
+    ldi @0, low(@2)
+    ldi @1, high(@2)
 .ENDMACRO 
 
 /*** Display ***/
-.equ DigitsPort = PORTB
-.equ SegmentsPort = PORTD
-.equ DisplayRefreshPeriod  = 5
+.equ DigitsPort = PORTB             
+.equ SegmentsPort = PORTD          
+.equ DisplayRefreshPeriod = 5 // czestotliwosc wyswietlana w milisekundach, aktualizacja wzgledem potprzedniego programu
 
-; SET_DIGIT diplay digit of a number given in macro argument, example: SET_DIGIT 2
+; SET_DIGIT macro ktore pozwala na rejestracje portu i nastepne jego "wyswietlani"
 .MACRO SET_DIGIT  
+ ldi R16, 0
+ out DigitsPort, R16
+ 
+ mov R16, Dig_@0
+ rcall DigitTo7segCode
+ out SegmentsPort, R16
+ ldi R16, (16>>@0)
+ out DigitsPort, R16
 
-mov R16, Dig_@0
-rcall DigitTo7segCode
-out SegmentsPort, R16
-ldi R16, (0b00000010 << @0)
-out DigitsPort, R16
-
-Load_Const R16, R17, DisplayRefreshPeriod
-rcall DelayInMs 
-
+ LOAD_CONST R16, R17, DisplayRefreshPeriod
+ rcall DealyInMs
 .ENDMACRO 
 
 ; ### GLOBAL VARIABLES ###
 
-.def PulseEdgeCtrL=R0
+.def PulseEdgeCtrL=R0 //zadanie 44
 .def PulseEdgeCtrH=R1
 
 .def Dig_0=R2
@@ -35,85 +34,100 @@ rcall DelayInMs
 .def Dig_2=R4
 .def Dig_3=R5
 
-; ### INTERRUPT VECTORS ###
-.cseg		     ; segment pamiêci kodu programu 
+.def Ctr= R29
 
-.org	 0      rjmp _main	 ; skok do programu g³ównego
-.org OC1Aaddr	rjmp _timer_isr
-.org 0x0B   rjmp _pin_isr ; skok do procedury obs³ugi przerwania zenetrznego 
+; ### INTERRUPT VECTORS ###
+.cseg		     ; segment pami?ci kodu programu 
+
+.org	 0      rjmp	_main	 ; skok do main
+.org OC1Aaddr	rjmp  _Timer_ISR
+.org PCIBaddr   rjmp  _ExtInt_ISR ; skok do zewnetrzeneego przerwania
 
 ; ### INTERRUPT SEERVICE ROUTINES ###
 
-_pin_isr: 	 
+_ExtInt_ISR: 	 ; dzialanie przerwiania isr
 
-push R16
-in   R16, SREG
-push R16
+ push R16
+ push R17
 
-ldi  R16, 1
-add  PulseEdgeCtrL, R16
-clr  R16
-adc  PulseEdgeCtrH, R16
+ in R16, SREG
+ push R16
 
-pop  R16
-out  SREG, R16
-pop  R16
+ inc Ctr
+ cpi Ctr, 2
+ brcs SKIP
 
-reti   ; powrót z procedury obs³ugi przerwania (reti zamiast ret)      
+ LOAD_CONST R16, R17, 1
+ add PulseEdgeCtrL, R16
+ adc PulseEdgeCtrH, R17
+
+ clr Ctr
+
+ SKIP:
+    
+   pop R16
+   out SREG, R16
+   pop R17
+   pop R16
+
+reti   ; powrót z procedury obslugi przerwania (reti zamiast ret)      
 
 _Timer_ISR:
     push R16
-	in   R16, SREG
+	in R16, SREG
 	push R16
     push R17
     push R18
     push R19
 
-    mov  R16, PulseEdgeCtrL
-	mov  R17, PulseEdgeCtrH
-	clr  PulseEdgeCtrL
-	clr  PulseEdgeCtrH
-	rcall NumberToDigits
-	mov  Dig_0, R16
-	mov  Dig_1, R17
-	mov  Dig_2, R18
-	mov  Dig_3, R19
+    mov R16, PulseEdgeCtrL
+	mov R17, PulseEdgeCtrH
+	clr PulseEdgeCtrL
+	clr PulseEdgeCtrH
+	rcall _NumbertoDigits
+	mov Dig_0, R16
+	mov Dig_1, R17
+	mov Dig_2, R18
+	mov Dig_3, R19
 
 	pop R19
     pop R18
     pop R17
     pop R16
-	out  SREG, R16
-	pop  R16
+	out SREG, R16
+	pop R16
 
   reti
 
 ; ### MAIN PROGAM ###
 
 _main: 
-    ; *** Initialisations ***
-	
-    ;--- Ext. ints --- PB0
-    ldi R16, (1<<PCINT0)
-	out PCMSK, R16
-	ldi R16, (1<<PCIE)
-	out GIMSK, R16
+    
+   
+    ldi R16, (1<<PCIE0)
+    out GIMSK, R16
+
+    ldi R16, (1<< PCINT0)
+    out PCMSK0, R16
 
 	;--- Timer1 --- CTC with 256 prescaller
-    ldi R16, high(15624)
-	out OCR1AH, R16
-	ldi R16, low(15624)
-	out OCR1AL, R16
-	ldi R16, (1<<WGM12)|(1<<CS12)
-	out TCCR1B, R16
-	ldi R16, (1<<OCIE1A)
-	out TIMSK, R16
+    ldi R16, (1<<WGM12) | (1<<CS12)
+    out TCCR1B, R16
+
+    LOAD_CONST R16, R17, 31250
+    out OCR1AH, R17
+    out OCR1AL, R16
+
+    ldi R16, (1<<OCIE1A) ;;;;
+    out TIMSK, R16
 			
 	;---  Display  --- 
-	ldi R16, 0b11111111
-	out DDRD, R16
-	ldi R16, 0b00011110   
-	out DDRB, R16
+    ldi R16, 0b00011110
+    out DDRB, R16
+
+    ldi R16, 0b01111111
+    out DDRD, R16
+
 	; --- enable gloabl interrupts
     sei
 
@@ -126,54 +140,6 @@ MainLoop:   ; presents Digit0-3 variables on a Display
 			RJMP MainLoop
 
 ; ### SUBROUTINES ###
-
-;*** NumberToDigits ***
-;converts number to coresponding digits
-;input/otput: R16-17/R16-19
-;internals: X_R,Y_R,Q_R,R_R - see _Divider
-
-; internals
-.def Dig0=R22 ; Digits temps
-.def Dig1=R23 ; 
-.def Dig2=R24 ; 
-.def Dig3=R25 ; 
-
-NumberToDigits:
-
-	push Dig0
-	push Dig1
-	push Dig2
-	push Dig3
-
-	ldi  R18, low(1000)
-	ldi  R19, high(1000)    
-	rcall Divide
-	mov  Dig0, R18 
-
-	ldi  R18, 100
-	ldi  R19, 0
-	rcall Divide
-	mov  Dig1, R18          
-
-	ldi  R18, 10
-	ldi  R19, 0
-	rcall Divide
-	mov  Dig2, R18          
-
-	mov  Dig3, R16  
-
-	; otput result
-	mov R16,Dig0
-	mov R17,Dig1
-	mov R18,Dig2
-	mov R19,Dig3
-
-	pop Dig3
-	pop Dig2
-	pop Dig1
-	pop Dig0
-
-	ret
 
 ;*** Divide ***
 ; divide 16-bit nr by 16-bit nr; X/Y -> Qotient,Reminder
@@ -198,33 +164,84 @@ NumberToDigits:
 .def QCtrL=R24
 .def QCtrH=R25
 
-Divide:push R24 ;save internal variables on stack
+_Divide:push R24 ;save internal variables on stack
         push R25
-		
-    mov R24, YL
-	or R24, YH
-	breq DivByZero
 
-	clr QCtrL
-	clr QCtrH
+        LOAD_CONST QCtrL, QCtrH, 0
+	
+Divide_Loop:
+        cp XL, YL
+        cpc XH, YH
+        brcs End_divide
+        
+        sub XL, YL
+        sbc XH, YH
 
-	InnerLoop:
+        adiw QCtrH:QCtrL, 1
 
-	cp XL, YL
-	cpc XH, YH
-	brlo skipq
-	sub XL, YL
-	sbc XH, YH
-	adiw QCtrL, 1
-	rjmp InnerLoop
-	skipq:
-	mov YL, QctrL
-	mov YH, QctrH
+        rjmp Divide_Loop
 
-	DivByZero:
+End_divide:
+		mov RL, XL
+		mov RH, XH
+        mov QL, QCtrL
+        mov QH, QCtrH
+		pop R25 ; pop internal variables from stack
+		pop R24
 
-	pop R25 ; pop internal variables from stack
-	pop R24
+		ret
+
+;*** NumberToDigits ***
+;converts number to coresponding digits
+;input/otput: R16-17/R16-19
+;internals: X_R,Y_R,Q_R,R_R - see _Divider
+
+; internals
+.def Dig0=R22 ; Digits temps
+.def Dig1=R23 ; 
+.def Dig2=R24 ; 
+.def Dig3=R25 ; 
+
+
+
+_NumberToDigits:
+
+	push Dig0
+	push Dig1
+	push Dig2
+	push Dig3
+
+	; pierwsza 
+    ldi R19, high(1000)
+	ldi R18, low(1000)
+	rcall _Divide
+	mov Dig3, R18
+
+	; druga 
+    ldi R19, high(100)
+	ldi R18, low(100)
+	rcall _Divide
+	mov Dig2, R18    
+
+	; czecia 
+    ldi R19, high(10)
+	ldi R18, low(10)
+	rcall _Divide
+	mov Dig1, R18   
+
+	; czwarta 
+    mov Dig0, R16
+
+	; otput result
+	mov R16,Dig0
+	mov R17,Dig1
+	mov R18,Dig2
+	mov R19,Dig3
+
+	pop Dig3
+	pop Dig2
+	pop Dig1
+	pop Dig0
 
 	ret
 
@@ -238,13 +255,15 @@ DigitTo7segCode:
 push R30
 push R31
 
-ldi R30, low(Table<<1)
-ldi R31, high(Table<<1)
+ 
+ldi R30, low(Table<<1)  // inicjalizacja rejestru Z  
+ldi R31, high(Table<<1) 
 
 add R30, R16
-clr R16
+ldi R16, 0
 adc R31, R16
-lpm R16, Z
+
+lpm R16, Z     // odczyt czwartej stalej 
 
 pop R31
 pop R30
@@ -253,32 +272,35 @@ ret
 
 ; *** DelayInMs ***
 ; In: R16,R17
-DelayInMs:  
-    push R24
-	push R25
+DealyInMs:  
+            push R24
+			push R25
+            
+            mov R25, R17
+            mov R24, R16
+            
 
-    loopbigInMs:
-	rcall OneMsLoop 
-	subi R16, 1
-	sbci R17, 0
-	brne loopbigInMs
+Delay_Loop:
+            rcall OneMsLoop
+			SBIW R25:R24,1 
+			BRNE Delay_Loop
 
-	pop R25
-	pop R24
+			pop R25
+			pop R24
 
-	ret
+			ret
 
 ; *** OneMsLoop ***
 OneMsLoop:	
-	push R24
-	push R25 
+			push R24
+			push R25 
 			
-	LOAD_CONST R24,R25,2000                    
+			LOAD_CONST R24,R25,2000                    
 
-	L1:	SBIW R24:R25,1 
-	BRNE L1
+L1:			SBIW R25:R24,1 
+			BRNE L1
 
-	pop R25
-	pop R24
+			pop R25
+			pop R24
 
-ret
+			ret
